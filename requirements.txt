@@ -3,3 +3,4 @@ python-dotenv
 agno
 openai
 youtube-transcript-api
+groq
