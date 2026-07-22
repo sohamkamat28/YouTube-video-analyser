@@ -11,6 +11,7 @@ from youtube_analyzer import (
     canonical_youtube_url,
     enforce_report_guardrails,
     extract_youtube_video_id,
+    get_video_evidence,
 )
 
 
@@ -594,8 +595,9 @@ if submitted:
                 with st.status("Reading the video…", expanded=True) as status:
                     st.write("✓ The YouTube link is valid")
                     st.write("Reading the available captions and video details")
+                    source_evidence = get_video_evidence(clean_url)
                     response = get_agent().run(
-                        build_analysis_prompt(clean_url, report_style)
+                        build_analysis_prompt(clean_url, report_style, source_evidence)
                     )
                     st.write("Turning the important parts into clean notes")
                     content = getattr(response, "content", "")

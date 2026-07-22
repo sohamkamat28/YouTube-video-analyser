@@ -1,12 +1,15 @@
 """Tests for URL normalisation and prompt creation."""
 
 import unittest
+from unittest.mock import patch
 
 from youtube_analyzer import (
+    CaptionsUnavailableError,
     build_analysis_prompt,
     canonical_youtube_url,
     enforce_report_guardrails,
     extract_youtube_video_id,
+    fetch_caption_timestamps,
 )
 
 
@@ -64,10 +67,11 @@ class YouTubeUrlTests(unittest.TestCase):
 
     def test_prompt_contains_requested_style_and_url(self):
         url = canonical_youtube_url(VIDEO_ID)
-        prompt = build_analysis_prompt(url, "Study guide")
+        prompt = build_analysis_prompt(url, "Study guide", "SOURCE EVIDENCE")
         self.assertIn(url, prompt)
         self.assertIn("Study guide", prompt)
         self.assertIn("leave it out instead of guessing", prompt)
+        self.assertIn("SOURCE EVIDENCE", prompt)
 
     def test_report_guardrails_add_notice_and_shorten_long_quotes(self):
         report = "# Test\n\nA short “five word quote is okay” stays. A “much longer copied passage should not stay here” goes."
@@ -76,6 +80,44 @@ class YouTubeUrlTests(unittest.TestCase):
         self.assertIn("five word quote is okay", guarded)
         self.assertNotIn("much longer copied passage should not stay here", guarded)
         self.assertIn("the source passage", guarded)
+
+    def test_caption_reader_uses_an_available_language_when_preferred_ones_fail(self):
+        class Caption:
+            start = 65.9
+            text = "नमस्ते दुनिया"
+
+        class Transcript:
+            language_code = "hi"
+
+            def fetch(self):
+                return [Caption()]
+
+        class TranscriptList:
+            def find_transcript(self, languages):
+                raise RuntimeError("Preferred language not found")
+
+            def __iter__(self):
+                return iter([Transcript()])
+
+        class Api:
+            def list(self, video_id):
+                self.video_id = video_id
+                return TranscriptList()
+
+        with patch("youtube_analyzer.YouTubeTranscriptApi", return_value=Api()):
+            timestamps, language = fetch_caption_timestamps(VIDEO_ID)
+
+        self.assertEqual(language, "hi")
+        self.assertEqual(timestamps, "1:05 - नमस्ते दुनिया")
+
+    def test_caption_reader_raises_a_clear_error_when_youtube_blocks_captions(self):
+        class Api:
+            def list(self, video_id):
+                raise RuntimeError("request blocked")
+
+        with patch("youtube_analyzer.YouTubeTranscriptApi", return_value=Api()):
+            with self.assertRaises(CaptionsUnavailableError):
+                fetch_caption_timestamps(VIDEO_ID)
 
 
 if __name__ == "__main__":
