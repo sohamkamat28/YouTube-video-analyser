@@ -34,9 +34,17 @@ On Windows, use `.venv\Scripts\activate` for the second command.
 pip install -r requirements.txt
 ```
 
-### 3. Add the Groq key
+### 3. Add the direct-video key (recommended)
 
-Copy `.env.example` to a new file named `.env`, then replace `put_your_key_here` with your key from [Groq Console](https://console.groq.com/keys).
+Copy `.env.example` to a new file named `.env`, then replace `put_your_key_here` with a key from [Google AI Studio](https://aistudio.google.com/app/apikey):
+
+```text
+GEMINI_API_KEY=your_key_here
+```
+
+This is the important new piece: Gemini can read a public YouTube link directly, so the app no longer needs YouTube to expose captions before it can create a report. The project uses Gemini first.
+
+`GROQ_API_KEY` is optional now. If you keep it, the app can use the older captions-and-Groq route as a backup if the direct-video service is unavailable.
 
 Never upload `.env` or `.streamlit/secrets.toml` to GitHub. They are already listed in `.gitignore`, which acts like a “do not pack these files” note for Git.
 
@@ -53,10 +61,11 @@ streamlit run ui.py
 3. Add this line, using your real key:
 
 ```toml
-GROQ_API_KEY = "your_real_key_here"
+GEMINI_API_KEY = "your_real_key_here"
 ```
 
-4. Save the secret and reboot the app.
+4. Keep your existing `GROQ_API_KEY` there too if you have one. It is an optional backup.
+5. Save the secret and reboot the app.
 
 The main file is `ui.py`. Streamlit reads `requirements.txt`, installs the tools, and then runs that file.
 
@@ -74,7 +83,7 @@ YouTube-video-analyser/
 
 ## A useful limitation
 
-This app reads text that YouTube makes available. If a video has no readable captions, is private, is age-restricted, or is blocked in the server's region, the app may not be able to analyse it. It should now explain that problem instead of showing a technical error.
+With `GEMINI_API_KEY`, this app reads a public YouTube video directly; captions are not required. Public videos can still fail if YouTube or the video owner restricts access, or if the AI provider is temporarily busy. The optional caption backup can help when that happens.
 
 ## Test the link checker
 
