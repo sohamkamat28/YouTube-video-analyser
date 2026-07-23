@@ -6,6 +6,8 @@ import os
 import streamlit as st
 
 from youtube_analyzer import (
+    DirectVideoAnalysisError,
+    analyse_video_directly,
     build_analysis_prompt,
     build_youtube_agent,
     canonical_youtube_url,
@@ -399,10 +401,20 @@ def get_agent():
 def friendly_error(error: Exception) -> tuple[str, str]:
     """Turn technical service failures into calm, actionable guidance."""
     message = str(error).lower()
+    if "direct video engine" in message and "not configured" in message:
+        return (
+            "The app's direct-video engine has not been connected yet.",
+            "The app owner needs to add GEMINI_API_KEY to Streamlit Secrets. That lets the app analyse public videos even when captions are missing.",
+        )
+    if "direct video engine" in message:
+        return (
+            "The direct-video engine could not read this video.",
+            "Check that the video is public and try again. If the caption backup is connected, the app will try that too.",
+        )
     if "transcript" in message or "caption" in message:
         return (
-            "This video does not have readable captions.",
-            "Try another public video that has subtitles or auto-generated captions.",
+            "YouTube did not provide readable captions for this video.",
+            "Add GEMINI_API_KEY to Streamlit Secrets to use the direct-video engine, which does not need captions.",
         )
     if "private" in message or "unavailable" in message or "not found" in message:
         return (
@@ -427,7 +439,7 @@ def friendly_error(error: Exception) -> tuple[str, str]:
     if "api key" in message or "authentication" in message:
         return (
             "The app cannot reach its AI service.",
-            "The app owner needs to check the GROQ_API_KEY in Streamlit Secrets.",
+            "The app owner needs to check GEMINI_API_KEY or GROQ_API_KEY in Streamlit Secrets.",
         )
     return (
         "We could not analyse this video.",
@@ -566,7 +578,7 @@ with st.form("analysis_form", clear_on_submit=False):
         <div class="form-helper">
             <span>Public videos</span>
             <span>Shorts and youtu.be links</span>
-            <span>Captions required</span>
+            <span>Captions optional with direct-video mode</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -579,9 +591,11 @@ if submitted:
             "That does not look like a complete YouTube video link."
         )
         st.session_state.analysis_error_help = "Copy the link from YouTube's Share button. The app supports regular videos, Shorts, and youtu.be links."
-    elif not os.getenv("GROQ_API_KEY"):
-        st.session_state.analysis_error = "The app's AI key has not been connected yet."
-        st.session_state.analysis_error_help = "Add GROQ_API_KEY to Streamlit Secrets, then refresh this page. The README shows the exact steps."
+    elif not os.getenv("GEMINI_API_KEY") and not os.getenv("GROQ_API_KEY"):
+        st.session_state.analysis_error = (
+            "The app's AI keys have not been connected yet."
+        )
+        st.session_state.analysis_error_help = "Add GEMINI_API_KEY to Streamlit Secrets for direct video analysis, then refresh this page. The README shows the exact steps."
     else:
         clean_url = canonical_youtube_url(video_id)
         st.session_state.analysis_error = None
@@ -594,13 +608,40 @@ if submitted:
             try:
                 with st.status("Reading the video…", expanded=True) as status:
                     st.write("✓ The YouTube link is valid")
-                    st.write("Reading the available captions and video details")
-                    source_evidence = get_video_evidence(clean_url)
-                    response = get_agent().run(
-                        build_analysis_prompt(clean_url, report_style, source_evidence)
-                    )
+                    if os.getenv("GEMINI_API_KEY"):
+                        st.write(
+                            "Reading the public video directly — captions are optional"
+                        )
+                        try:
+                            content = analyse_video_directly(clean_url, report_style)
+                        except DirectVideoAnalysisError:
+                            if not os.getenv("GROQ_API_KEY"):
+                                raise
+                            st.write(
+                                "Direct video reading was unavailable — trying captions"
+                            )
+                            try:
+                                source_evidence = get_video_evidence(clean_url)
+                                response = get_agent().run(
+                                    build_analysis_prompt(
+                                        clean_url, report_style, source_evidence
+                                    )
+                                )
+                                content = getattr(response, "content", "")
+                            except Exception as caption_error:
+                                raise DirectVideoAnalysisError(
+                                    "The direct video engine and caption backup could not read this video"
+                                ) from caption_error
+                    else:
+                        st.write("Reading the available captions and video details")
+                        source_evidence = get_video_evidence(clean_url)
+                        response = get_agent().run(
+                            build_analysis_prompt(
+                                clean_url, report_style, source_evidence
+                            )
+                        )
+                        content = getattr(response, "content", "")
                     st.write("Turning the important parts into clean notes")
-                    content = getattr(response, "content", "")
                     if not isinstance(content, str) or not content.strip():
                         raise RuntimeError("The AI service returned an empty report")
                     status.update(
